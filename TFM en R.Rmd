@@ -1,0 +1,615 @@
+---
+title: "TFM"
+output: html_document
+date: "2025-10-29"
+output:
+  html_document: 
+    toc: yes
+    highlight: tango
+    theme: sandstone
+  pdf_document:
+    toc: yes
+always_allow_html: true
+---
+
+```{r setup, echo=FALSE}
+
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, comment = NA)
+```
+
+
+```{r}
+library(tidyverse)
+library(kableExtra)
+library(caret)
+library(ggplot2)
+library(dplyr)
+library(ROSE)
+```
+
+
+```{r}
+#Ubicación archivo
+getwd()
+```
+
+```{r}
+#Cargar archivo
+stroke <- read.csv("stroke.csv")
+```
+
+# EXPLORACIÓN INICIAL
+
+```{r}
+#Tabla de variables
+
+# Cargar dataset
+stroke <- read.csv("stroke.csv", stringsAsFactors = FALSE)
+
+# Crear tabla resumen
+tabla_variables <- data.frame(
+  Variable = names(stroke),
+  Tipo = sapply(stroke, function(x) class(x)[1]),
+  Descripcion = c(
+    "Identificador único del paciente",
+    "Sexo del paciente (Male, Female, Other)",
+    "Edad del paciente en años",
+    "Hipertensión (0 = No, 1 = Sí)",
+    "Enfermedad cardíaca (0 = No, 1 = Sí)",
+    "Estado civil: casado o no",
+    "Tipo de trabajo (ej. Private, Self-employed, Govt_job, etc.)",
+    "Tipo de residencia (Urban o Rural)",
+    "Nivel promedio de glucosa en sangre",
+    "Índice de masa corporal (BMI)",
+    "Historial de tabaquismo (smokes, formerly smoked, never smoked, Unknown)",
+    "Indica si el paciente ha sufrido un infarto cerebral (1 = Sí, 0 = No)"
+  )
+)
+
+# Mostrar tabla
+tabla_variables
+```
+
+```{r}
+#Exploración inicial
+str(stroke)
+summary(stroke)
+```
+
+
+```{r}
+unique(stroke$smoking_status)
+```
+
+
+```{r}
+unique(stroke$bmi)
+```
+
+
+```{r}
+# Contar cuántos "Unknown" hay por columna
+sapply(stroke, function(x) sum(x == "Unknown", na.rm = TRUE))
+
+# Contar cuántos "N/A" hay por columna
+sapply(stroke, function(x) sum(x == "N/A", na.rm = TRUE))
+```
+
+# PREPROCESAMIENTO DE DATOS
+
+```{r}
+stroke[stroke == "Unknown"] <- NA
+stroke[stroke == "N/A"] <- NA
+```
+
+
+```{r}
+# Convertir todo a caracteres para poder reemplazar correctamente
+stroke[] <- lapply(stroke, function(x) {
+  x <- as.character(x)  # asegurar que sea texto
+  x <- trimws(x)        # eliminar espacios al inicio o fin
+  x[tolower(x) %in% c("unknown", "N/A", "NA", "")] <- NA  # reemplazar sin importar mayúsculas
+  return(x)
+})
+
+# Verificar los NA
+colSums(is.na(stroke))
+
+```
+
+
+```{r}
+#eliminacion variable no util
+stroke <- stroke %>% select(-id)
+```
+
+
+```{r}
+# Asegurar que bmi y avg_glucose_level sean numéricas
+stroke$bmi <- as.numeric(stroke$bmi)
+stroke$avg_glucose_level <- as.numeric(stroke$avg_glucose_level)
+stroke$age <- as.numeric(stroke$age)
+
+```
+
+
+```{r}
+#Conversión de variables categóricas a factor
+
+stroke <- stroke %>%
+  mutate(
+    gender = as.factor(gender),
+    ever_married = as.factor(ever_married),
+    work_type = as.factor(work_type),
+    Residence_type = as.factor(Residence_type),
+    smoking_status = as.factor(smoking_status),
+    hypertension = as.factor(hypertension),
+    heart_disease = as.factor(heart_disease),
+    stroke = as.factor(stroke)
+  )
+```
+
+
+```{r}
+#Revisión de limpieza
+
+summary(stroke)
+```
+
+
+```{r}
+# Distribución de la variable objetivo
+table(stroke$stroke)
+prop.table(table(stroke$stroke))
+```
+
+# ANALISIS DE DATOS
+
+## se explorarán las distribuciones y posibles asociaciones entre variables.
+
+```{r}
+# Comparación por hipertensión
+table(stroke$hypertension, stroke$stroke)
+```
+
+
+```{r}
+# Prueba chi-cuadrado para variables categóricas
+chisq.test(table(stroke$hypertension, stroke$stroke))
+```
+
+
+```{r}
+# Prueba t para edad entre grupos
+t.test(age ~ stroke, data = stroke)
+```
+
+
+```{r}
+
+#Análisis Exploratorio de Datos (EDA).
+
+ggplot(stroke, aes(x = age, fill = factor(stroke))) +
+  geom_histogram(binwidth = 5, position = "identity", alpha = 0.5) +
+  scale_fill_manual(values = c("#66A3FF", "#FF6666"),
+                    labels = c("No Stroke", "Stroke")) +
+  labs(title = "Distribución de la edad según presencia de stroke",
+       x = "Edad",
+       y = "Frecuencia",
+       fill = "Stroke") +
+  theme_minimal()
+```
+
+# MODELOS PREDICTIVOS
+
+# Preparar los datos para modelar, Vamos a dividir los datos en entrenamiento (70%) y prueba (30%) para evaluar los modelos de manera objetiva,
+
+```{R}
+set.seed(123)
+library(caret)
+
+trainIndex <- createDataPartition(stroke$stroke, p = 0.7, list = FALSE)
+trainData <- stroke[trainIndex, ]
+testData  <- stroke[-trainIndex, ]
+```
+
+
+```{r}
+#Entrenar modelo para 1: infarto, 0: no infarto
+stroke$stroke <- factor(stroke$stroke, levels = c("0", "1"))
+```
+
+
+```{r}
+#Convertir stroke a factor
+trainData$stroke <- as.factor(trainData$stroke)
+```
+
+
+```{r}
+#Aplicar ROSE para balancear
+library(ROSE)
+set.seed(123)
+rose_data <- ROSE(stroke ~ age + hypertension + heart_disease + avg_glucose_level + bmi + smoking_status + gender,
+                  data = trainData,
+                  seed = 123)$data
+
+```
+
+
+```{R}
+#confirmar:
+table(rose_data$stroke)
+```
+
+# REGRESIÓN LOGÍSTICA
+
+```{R}
+#REGRESIÓN LOGÍSTICA con los datos balanceados
+model_log <- glm(
+  stroke ~ age + hypertension + heart_disease + avg_glucose_level + bmi + smoking_status + gender,
+  data = rose_data,
+  family = binomial
+)
+```
+
+
+```{R}
+#Opción A: Reemplazar "Other" por "Male"
+# Antes de hacer predict()
+testData$gender <- as.character(testData$gender)
+testData$gender[testData$gender == "Other"] <- "Male"   # o "Female"
+testData$gender <- factor(testData$gender, 
+                          levels = levels(rose_data$gender))
+```
+
+
+```{R}
+#PREDICCIONES
+pred_log <- predict(model_log, newdata = testData, type = "response")
+
+# Umbral recomendado: 0.3
+pred_log_class <- ifelse(pred_log > 0.5, "1", "0")
+pred_log_class <- as.factor(pred_log_class)
+
+#MATRIZ DE CONFUSIÓN
+library(caret)
+confusionMatrix(pred_log_class, as.factor(testData$stroke), positive = "1")
+
+```
+
+```{r}
+#ODDS RATIOS
+
+library(broom)
+library(ggplot2)
+
+# Obtener odds ratios con intervalos
+coef_df <- tidy(model_log) %>%
+  mutate(
+    OR = exp(estimate),
+    OR_low = exp(estimate - 1.96 * std.error),
+    OR_high = exp(estimate + 1.96 * std.error)
+  )
+
+# Graficar
+ggplot(coef_df[-1,], aes(x = reorder(term, OR), y = OR)) + 
+  geom_point(color = "blue") +
+  geom_errorbar(aes(ymin = OR_low, ymax = OR_high), width = 0.2) +
+  coord_flip() +
+  labs(
+    title = "Odds Ratios de la Regresión Logística",
+    x = "Variable",
+    y = "OR (Intervalo de confianza 95%)"
+  ) +
+  theme_minimal()
+```
+
+
+# ARBOL DE DECISION
+
+```{r}
+#Arreglar factores y niveles
+trainData$stroke <- as.factor(trainData$stroke)
+testData$stroke  <- as.factor(testData$stroke)
+
+trainData$gender <- as.character(trainData$gender)
+testData$gender  <- as.character(testData$gender)
+
+# Reemplazar el nivel problemático
+trainData$gender[trainData$gender == "Other"] <- "Male"
+testData$gender[testData$gender == "Other"]   <- "Male"
+
+trainData$gender <- factor(trainData$gender)
+testData$gender  <- factor(testData$gender, levels = levels(trainData$gender))
+
+trainData$smoking_status <- factor(trainData$smoking_status)
+testData$smoking_status  <- factor(testData$smoking_status, levels = levels(trainData$smoking_status))
+```
+
+
+```{r}
+#ROSE SOLO PARA EL ÁRBOL
+library(ROSE)
+
+set.seed(123)
+train_bal <- ROSE(stroke ~ ., data = trainData)$data
+
+```
+
+
+```{r}
+#verifica:
+table(train_bal$stroke)
+```
+
+
+```{r}
+#Entrenar el Árbol DE DECISIÓN (con ROSE)
+library(rpart)
+library(rpart.plot)
+
+model_tree <- rpart(
+  stroke ~ ., 
+  data = train_bal, 
+  method = "class",
+  control = rpart.control(cp = 0.01)  # puedes ajustar cp luego
+)
+
+rpart.plot(model_tree)
+
+```
+
+
+
+```{r}
+# 1. Probabilidades del árbol (las necesitas SIEMPRE)
+prob_tree <- predict(model_tree, newdata = testData, type = "prob")[,"1"]
+
+# 2. Clasificación con threshold = 0.5
+pred_tree_class <- factor(ifelse(prob_tree > 0.5, "1", "0"), levels = c("0","1"))
+
+# 3. Matriz de confusión
+confusionMatrix(
+  pred_tree_class,
+  testData$stroke,
+  positive = "1"
+)
+```
+
+# RANDOM FOREST
+
+```{r}
+#Librerias
+library(caret)
+library(randomForest)
+library(pROC)
+
+```
+
+
+```{r}
+
+library(caret)
+library(randomForest)
+library(ROSE)
+
+set.seed(123)
+
+stroke$stroke <- factor(stroke$stroke, levels = c("0","1"))
+
+# 1) Dividir
+trainIndex <- createDataPartition(stroke$stroke, p = 0.7, list = FALSE)
+trainData <- stroke[trainIndex, ]
+testData  <- stroke[-trainIndex, ]
+
+# 2) Balanceo con ROSE
+train_smote <- ROSE(stroke ~ ., data = trainData, seed = 123)$data
+
+# 3) Random Forest con mayor sensibilidad
+model_rf <- randomForest(
+  stroke ~ .,
+  data = train_smote,
+  ntree = 500,
+  mtry = floor(sqrt(ncol(train_smote)-1)),
+  importance = TRUE,
+  classwt = c("0" = 1, "1" = 3)   # ↑ sensibilidad
+)
+
+# Probabilidades
+prob_rf <- predict(model_rf, newdata = testData, type = "prob")[,"1"]
+
+# Threshold óptimo
+roc_rf <- roc(testData$stroke, prob_rf)
+t_rf <- as.numeric(coords(roc_rf, "best", best.method = "youden", ret = "threshold"))
+
+# Predicción con threshold óptimo
+pred_rf_opt <- ifelse(prob_rf > t_rf, "1", "0")
+pred_rf_opt <- factor(pred_rf_opt, levels = c("0","1"))
+
+# Asegurarse de que ambas longitudes coincidan
+length(pred_rf_opt)
+length(testData$stroke)
+
+# Matriz de confusión
+confusionMatrix(pred_rf_opt, testData$stroke, positive = "1")
+
+# Importancia
+varImpPlot(model_rf)
+```
+
+# TABLA COMPARATIVA ENTRE MODELOS
+
+# Analisis de ROC y AUC
+
+```{r}
+#===========================================================
+# 1. PROBABILIDADES (MODELOS BALANCEADOS)
+#===========================================================
+
+prob_log  <- predict(model_log,  newdata = testData, type = "response")
+prob_tree <- predict(model_tree, newdata = testData, type = "prob")[,"1"]
+prob_rf   <- predict(model_rf,   newdata = testData, type = "prob")[,"1"]
+
+
+#===========================================================
+# 2. ROC Y AUC
+#===========================================================
+
+roc_log  <- roc(testData$stroke, prob_log)
+roc_tree <- roc(testData$stroke, prob_tree)
+roc_rf   <- roc(testData$stroke, prob_rf)
+
+auc_log  <- auc(roc_log)
+auc_tree <- auc(roc_tree)
+auc_rf   <- auc(roc_rf)
+
+
+#===========================================================
+# 3. THRESHOLDS ÓPTIMOS (YOUDEN)
+#===========================================================
+
+t_log  <- as.numeric(coords(roc_log,  "best", best.method="youden", ret="threshold"))
+t_tree <- as.numeric(coords(roc_tree, "best", best.method="youden", ret="threshold"))
+t_rf   <- as.numeric(coords(roc_rf,   "best", best.method="youden", ret="threshold"))
+
+
+#===========================================================
+# 4. CLASIFICACIONES CON THRESHOLDS ÓPTIMOS
+#===========================================================
+
+pred_log_class  <- factor(ifelse(prob_log  > t_log,  "1", "0"), levels = c("0","1"))
+pred_tree_class <- factor(ifelse(prob_tree > t_tree, "1", "0"), levels = c("0","1"))
+pred_rf_class   <- factor(ifelse(prob_rf   > t_rf,   "1", "0"), levels = c("0","1"))
+
+
+#===========================================================
+# 5. MATRICES DE CONFUSIÓN
+#===========================================================
+
+cm_log  <- confusionMatrix(pred_log_class,  testData$stroke, positive="1")
+cm_tree <- confusionMatrix(pred_tree_class, testData$stroke, positive="1")
+cm_rf   <- confusionMatrix(pred_rf_class,   testData$stroke, positive="1")
+
+
+#===========================================================
+# 6. TABLA COMPARATIVA
+#===========================================================
+
+resultados <- data.frame(
+  Modelo = c("Regresión Logística", "Árbol de Decisión", "Random Forest"),
+  AUC    = c(auc_log, auc_tree, auc_rf),
+  Sensibilidad = c(cm_log$byClass["Sensitivity"],
+                   cm_tree$byClass["Sensitivity"],
+                   cm_rf$byClass["Sensitivity"]),
+  Especificidad = c(cm_log$byClass["Specificity"],
+                    cm_tree$byClass["Specificity"],
+                    cm_rf$byClass["Specificity"])
+)
+
+print(resultados)
+```
+
+#GRAFICOS DE IMPORTANCIA DE VARIABLE SEGÚN CADA MODELO
+
+
+```{r}
+#IMPORTANCIA DE VARIABLES DE REGRESION LOGISTICA
+
+coef_df2 <- tidy(model_log) %>%
+  filter(term != "(Intercept)") %>%
+  mutate(importance = abs(estimate),
+         term = reorder(term, importance))
+
+ggplot(coef_df2, aes(x = importance, y = term)) +
+  geom_col(fill = "#0072B2") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Importancia relativa de variables según magnitud del coeficiente",
+    x = "Importancia (|coeficiente|)",
+    y = "Variable"
+  )
+
+
+```
+
+
+
+```{r}
+#IMPORTANCIA DE VARIABLES DE ARBOL DE DECISION (CART)
+
+# Extraer importancia de variables del árbol
+cart_importance <- data.frame(
+  Variable   = names(model_tree$variable.importance),
+  Importance = as.numeric(model_tree$variable.importance)
+)
+
+cart_importance
+  
+# Ordenar de menor a mayor para el gráfico
+cart_importance <- cart_importance %>%
+  arrange(Importance)
+
+# Gráfico didáctico
+ggplot(cart_importance, aes(
+  x = Importance,
+  y = reorder(Variable, Importance)
+)) +
+  geom_col(fill = "#E69F00") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Importancia de variables en el Árbol de Decisión (CART)",
+    x = "Importancia",
+    y = "Variable"
+  )
+
+```
+
+
+
+```{r}
+#IMPORTANCIA DE VARIABLES DE RANDOM FOREST
+library(randomForest)
+
+# Obtener importancia
+rf_importance <- importance(model_rf)
+rf_df <- data.frame(
+  Variable = rownames(rf_importance),
+  MeanDecreaseGini = rf_importance[, "MeanDecreaseGini"]
+)
+
+rf_df <- rf_df %>% arrange(MeanDecreaseGini)
+
+# Gráfico
+ggplot(rf_df, aes(x = MeanDecreaseGini, y = reorder(Variable, MeanDecreaseGini))) +
+  geom_bar(stat = "identity", fill = "#56B4E9") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Importancia de variables en el modelo Random Forest",
+    x = "MeanDecreaseGini",
+    y = "Variable"
+  )
+
+
+```
+
+
+```{r}
+library(ggplot2)
+
+ggplot(importancia_total, aes(
+  x = Importance,
+  y = reorder(Variable, Importance),
+  fill = Modelo
+)) +
+  geom_col(show.legend = FALSE) +
+  facet_wrap(~ Modelo, scales = "free_x") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Comparación de importancia de variables entre modelos",
+    x = "Importancia",
+    y = "Variable"
+  )
+
+```
+
